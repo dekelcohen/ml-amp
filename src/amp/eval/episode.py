@@ -1109,15 +1109,14 @@ class _Episode:
         self.mark("finalized")
         result.attempted = self.attempted
         result.timings = self.timings()
-        if self.official and getattr(backend, "record_video", False):
+        if getattr(backend, "record_video", False):
             from . import task_bundle
 
-            video = (self.layout.robolab_dir(self.req.run_id, self.req.task, self.req.episode)
-                     / self.req.task / f"rollout_{self.req.episode}.mp4")
-            staged_video = video if self.layout.rel(video) in collected.robolab else None
+            staged_videos = tuple(self.layout.root / rel for rel in collected.robolab
+                                  if Path(rel).suffix == ".mp4")
             try:
                 self.notes.extend(task_bundle.publish(self.layout.root, self.ep_dir,
-                                                      self.record(result), staged_video))
+                                                      self.record(result), staged_videos))
             except Exception as e:  # noqa: BLE001
                 self.notes.append(f"task bundle: {type(e).__name__}: {e}")
         self.write_meta()

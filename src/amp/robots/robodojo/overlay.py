@@ -16,6 +16,7 @@ STAMP = ".amp_overlay.json"
 LAYOUT = 2
 ENV_CFG = "arx_x5_amp.yml"
 CAMERA_CFG = "camera_config_amp.yml"
+SIM_CFG = "sim_config.yml"
 POLICY = "amp"
 
 
@@ -54,7 +55,7 @@ def stamp(robodojo_root: Path, amp_policy_dir: Path, amp_env_cfg_dir: Path) -> d
 
 
 def build_overlay(robodojo_root: Path | str, overlay: Path | str, *, amp_policy_dir: Path | str,
-                  amp_env_cfg_dir: Path | str) -> Path:
+                  amp_env_cfg_dir: Path | str, sim_config: Path | None = None) -> Path:
     """Build (or keep) the overlay root and return it; idempotent per (checkout, AMP files)."""
     root = Path(robodojo_root).absolute()
     out = Path(overlay).absolute()
@@ -66,6 +67,10 @@ def build_overlay(robodojo_root: Path | str, overlay: Path | str, *, amp_policy_
     if not (policy_dir / "deploy.py").is_file():
         raise OverlayError(f"{policy_dir} has no deploy.py: AMP's policy folder is incomplete")
     want = stamp(root, policy_dir, env_cfg_dir)
+    if sim_config is not None:
+        sim_config = sim_config.absolute()
+        want["sim_config"] = {"path": str(sim_config),
+                              "sha256": hashlib.sha256(sim_config.read_bytes()).hexdigest()}
     current = out / STAMP
     if current.is_file() and (out / "env").is_dir() and not (out / "env").is_symlink():
         try:
@@ -84,7 +89,13 @@ def build_overlay(robodojo_root: Path | str, overlay: Path | str, *, amp_policy_
             continue
         _link(entry, out / entry.name)
     _link_entries(root / "env", out / "env")
-    _link_entries(root / "env_cfg", out / "env_cfg", skip=("camera",))
+    _link_entries(root / "env_cfg", out / "env_cfg",
+                  skip=("camera", "sim") if sim_config is not None else ("camera",))
+    if sim_config is not None:
+        sim = out / "env_cfg" / "sim"
+        sim.mkdir()
+        _link_entries(root / "env_cfg" / "sim", sim, skip=(SIM_CFG,))
+        shutil.copyfile(sim_config, sim / SIM_CFG)
     if (root / "env_cfg" / "camera").is_dir():
         _link_entries(root / "env_cfg" / "camera", out / "env_cfg" / "camera")
     _link(env_cfg_dir / ENV_CFG, out / "env_cfg" / ENV_CFG)

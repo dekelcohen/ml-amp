@@ -73,6 +73,10 @@ command. Hugging Face rate-limits anonymous downloads by address, with an HTTP 4
 silently, so log in first on a shared address (`$R/venv/bin/hf auth login` or `HF_TOKEN`). If it
 prints less, log in, rerun the download (it resumes), then the configs command.
 
+If the paper's asset revision returns HTTP 404, use
+`90f81b481cfecbdf6eecb42a07966df678792f09` in the download command. That is the historical
+revision used for the 8 GiB smoke run below, not the paper's asset pin.
+
 For every run (put these in a file and `source` it):
 
 ```bash
@@ -114,6 +118,38 @@ uv run amp eval robodojo --harness amp1_basic_rgb_only_nocal_rdrecipe_rdnotes --
 `--gpus auto` uses every GPU with under 4 GiB in use (`--gpus 0` names one). Rerunning with the
 same `--output` resumes.
 
+### Six-task Bedrock smoke run
+
+Set up [Bedrock](models.md#opus-55-through-aws-bedrock) on the machine running AMP, using
+[`llm_providers` commit `c87f746`](https://github.com/dekelcohen/llm_providers/commit/c87f746)
+or a compatible newer version on `PYTHONPATH`. With the simulator variables from section 1 set,
+run from the repository root in Bash. These commands make paid model requests:
+
+```bash
+export AMP_BEDROCK_TRANSPORT=llm_providers
+export AMP_BEDROCK_MODEL_ID=eu.anthropic.claude-opus-5-5
+aws sts get-caller-identity >/dev/null
+
+out="runs/robodojo-six-$(date -u +%Y%m%dT%H%M%SZ)"
+common=(--harness amp1_basic_rgb_only_nocal_rdrecipe_rdnotes --prompt amp1
+        --model opus-5.5 --reasoning medium --corpus robodojo-seed2 --gpus 0
+        --record-video --max-retries 0 --load-timeout-s 420
+        --max-turns 24 --max-tokens 8192 --max-cost-usd 0.65)
+
+uv run amp eval robodojo "${common[@]}" --episodes 1 \
+    --task fold_clothes,plug_in_charger,deposit_coin,insert_key --output "$out/paid"
+uv run amp eval robodojo "${common[@]}" --layouts 1 \
+    --task fasten_screws,pour_by_language \
+    --sim-config src/amp/robots/robodojo/env_cfg/sim-low-vram.yml --output "$out/paid-low-vram"
+```
+
+The second command uses the alternate layouts and reduced PhysX allocation and rendering settings
+that cleared reset on an RTX 3070 8 GiB. Default settings can still run out of VRAM, even on a
+layout that completed in an earlier run. The local test used Isaac Sim 5.1 and PyTorch
+`2.7.0+cu126` rather than the paper's PyTorch pin; this is a bounded zero-shot smoke run, not a
+reproduction of the paper's after-practice score. See [practice.md](practice.md) for running with
+the paper's frozen notebooks.
+
 ## 5. Where results go
 
 - `<output>/robodojo_summary.json` (also printed): the numbers the paper and RoboDojo's leaderboard
@@ -123,6 +159,20 @@ same `--output` resumes.
 - `<output>/summary.json`: successes per config and in total, pooled over episodes.
 - `<output>/<harness configuration>/`: per episode a record (`agentic/units/`), a trace
   (`agentic/episodes/`), RoboDojo's `_result.json` as `robodojo_result_<k>.json`, and the videos.
+- With `--record-video`, each `tasks/<task>/<UTC timestamp>_<outcome>_ep<index>_<id>/`
+  bundle also contains the staged camera videos, full model request and response logs, tool logs,
+  internal traces, and the exact images sent to the model.
+
+For small trials, `--episodes 1` runs only the standard config of a generalization task;
+`--layouts 0` runs layout 0 on both configs. Use `--max-turns`, `--max-tokens`, and
+`--max-cost-usd` to limit agent work turns, output tokens per response, and estimated episode cost
+respectively. The cost limit stops work, not provider billing; requests in progress and the final
+report can bring the estimate above that threshold.
+
+`--sim-config PATH` overrides the upstream `env_cfg/sim/sim_config.yml` in the slot overlay
+without changing the RoboDojo checkout. An override's path and SHA-256 are recorded in the
+episode's simulator provenance; results with different simulator settings are not directly
+comparable to the default benchmark.
 
 ## 6. Troubleshooting
 

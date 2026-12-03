@@ -155,7 +155,8 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def publish(root: Path, ep_dir: Path, record: dict, video: Path | None) -> list[str]:
+def publish(root: Path, ep_dir: Path, record: dict,
+            video: Path | tuple[Path, ...] | None) -> list[str]:
     task, episode_id = record["task"], record["episode_id"]
     if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", part) for part in (task, episode_id)):
         raise ValueError("invalid task bundle path component")
@@ -169,13 +170,14 @@ def publish(root: Path, ep_dir: Path, record: dict, video: Path | None) -> list[
         folder = Path(tmp) / "episode"
         (folder / "images").mkdir(parents=True)
         problems = _model_calls(ep_dir / "trace", folder)
-        if video is None:
+        videos = (video,) if isinstance(video, Path) else video or ()
+        if not videos:
             problems.append("rollout video was not staged")
-        else:
+        for video_path in videos:
             try:
-                safe_copy(video, root, folder / video.name)
+                safe_copy(video_path, root, folder / video_path.name)
             except OSError as e:
-                problems.append(f"rollout video unavailable: {e}")
+                problems.append(f"rollout video {video_path.name} unavailable: {e}")
         _write_json(folder / "result.json",
                     {**record, "bundled_at_utc": now.isoformat(), "bundle_warnings": problems})
         folder.rename(parent / name)

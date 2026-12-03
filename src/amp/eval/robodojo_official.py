@@ -129,7 +129,8 @@ def make_backend(a: argparse.Namespace):
     from amp.robots.robodojo.backend import RoboDojoBackend
 
     return RoboDojoBackend(python=a.robodojo_python, xpl_python=a.xpl_python,
-                           robodojo_root=a.robodojo_root)
+                           robodojo_root=a.robodojo_root, record_video=a.record_video,
+                           sim_config=a.sim_config)
 
 
 def check_backend(backend) -> list[str]:
@@ -153,6 +154,20 @@ def check_backend(backend) -> list[str]:
         if not (os.path.isfile(py) or shutil.which(py)):
             problems.append(f"{what} interpreter {py} not found")
     return problems
+
+
+def positive_int(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return n
+
+
+def positive_cost(value: str) -> float:
+    cost = float(value)
+    if not 0 < cost < float("inf"):
+        raise argparse.ArgumentTypeError("must be finite and positive")
+    return cost
 
 
 def parser() -> argparse.ArgumentParser:
@@ -192,8 +207,16 @@ def parser() -> argparse.ArgumentParser:
                     help="RoboDojo's venv's python (default $AMP_ROBODOJO_PYTHON)")
     ap.add_argument("--xpl-python", default=None,
                     help="XPolicyLab's venv's python (default $AMP_ROBODOJO_XPL_PYTHON)")
+    ap.add_argument("--sim-config", type=Path,
+                    help="override RoboDojo's sim_config.yml for this run")
     ap.add_argument("--max-retries", type=int, default=None,
                     help="re-runs of a unit that ended infra_error (default 2)")
+    ap.add_argument("--record-video", action="store_true",
+                    help="bundle RoboDojo's camera videos with per-episode logs and model images")
+    ap.add_argument("--max-turns", type=positive_int, help="agent work turns per episode")
+    ap.add_argument("--max-tokens", type=positive_int, help="output token limit per model response")
+    ap.add_argument("--max-cost-usd", type=positive_cost,
+                    help="stop work after reaching this estimated cost per episode")
     ws = ap.add_argument_group("workspace memory (docs/practice.md)")
     ws.add_argument("--workspace", metavar="DIR", type=Path,
                     help="a notebook folder: every episode's agent finds its files in ./workspace; "
@@ -306,7 +329,10 @@ def with_workspaces(agent, a: argparse.Namespace, configs: Sequence[str]):
 def build_study(a: argparse.Namespace, tasks: Sequence[str]) -> Study:
     from amp import benchmarks
 
-    agent = with_workspace(make_profile(a.model, a.reasoning, a.prompt), a, tasks)
+    limits = {k: getattr(a, k) for k in ("max_turns", "max_tokens", "max_cost_usd")
+              if getattr(a, k) is not None}
+    agent = dataclasses.replace(make_profile(a.model, a.reasoning, a.prompt), **limits)
+    agent = with_workspace(agent, a, tasks)
     arms = tuple(Arm(h.strip(), agent) for h in a.harness.split(",") if h.strip())
     proto = EvalProtocol(sandbox=a.sandbox, idle_timeout_s=a.idle_timeout_s,
                          episode_timeout_s=a.episode_timeout_s, load_timeout_s=a.load_timeout_s)
@@ -328,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.episodes is not None and a.episodes < 1:
         ap.error("--episodes must be >= 1")
+    if a.sim_config is not None:
+        a.sim_config = a.sim_config.resolve()
+        if not a.sim_config.is_file():
+            ap.error(f"--sim-config is not a file: {a.sim_config}")
     tasks = [t.strip() for arg in a.task for t in arg.split(",") if t.strip()]
     try:
         study = build_study(a, tasks)

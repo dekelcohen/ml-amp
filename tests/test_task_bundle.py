@@ -82,3 +82,18 @@ class TaskBundleTest(unittest.TestCase):
             self.assertEqual(warnings, ["agent trace missing", "rollout video was not staged"])
             self.assertEqual(json.loads((bundle / "result.json").read_bytes())["bundle_warnings"],
                              warnings)
+
+    def test_bundles_all_staged_camera_videos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ep = root / "episode"
+            ep.mkdir()
+            videos = tuple(root / f"{camera}.mp4" for camera in ("head", "left", "right"))
+            for video in videos:
+                video.write_bytes(video.name.encode())
+            warnings = publish(root, ep, {"task": "align_blocks", "episode": 0,
+                                          "episode_id": "abc", "success": False}, videos)
+            bundle, = (root / "tasks/align_blocks").iterdir()
+            self.assertEqual(warnings, ["agent trace missing"])
+            self.assertEqual({p.name: p.read_bytes() for p in bundle.glob("*.mp4")},
+                             {p.name: p.read_bytes() for p in videos})

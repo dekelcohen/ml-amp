@@ -1,0 +1,13 @@
+decimation: 1
+dt: 0.004
+render_interval: 10
+scene:
+  num_envs: 10
+  env_spacing: 7
+physx:
+  gpu_found_lost_aggregate_pairs_capacity: 4194304
+render:
+  rendering_mode: performance
+  enable_reflections: false
+  enable_global_illumination: false
+  antialiasing_mode: FXAA

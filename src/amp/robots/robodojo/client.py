@@ -397,11 +397,13 @@ class RoboDojoAdapter:
                  gpu: int = 0, port: int | None = None, load_timeout_s: float = LOAD_TIMEOUT_S,
                  step_timeout_s: float = STEP_TIMEOUT_S, hold_timeout_s: float = HOLD_TIMEOUT_S,
                  exit_timeout_s: float = EXIT_TIMEOUT_S, env: dict[str, str] | None = None,
+                 sim_config: Path | None = None,
                  link_keepalive: Callable[[], None] | None = None,
                  link_keepalive_s: float = LINK_KEEPALIVE_S,
                  log: Callable[..., None] = _log):
         self.robodojo_root = Path(robodojo_root).absolute()
         self.xpl_python, self.overlay_root = xpl_python, Path(overlay_root).absolute()
+        self.sim_config = sim_config
         self.gpu = gpu
         self.base_env = dict(os.environ if env is None else env)
         self.port = resolve_port(self.base_env, port)
@@ -484,14 +486,18 @@ class RoboDojoAdapter:
 
     def provenance(self) -> dict:
         """The checkout this launcher runs; its commit is the run's robodojo_commit (amp.eval)."""
-        return {"task_set": TASK_SET, "robodojo_root": str(self.robodojo_root)}
+        out = {"task_set": TASK_SET, "robodojo_root": str(self.robodojo_root)}
+        if self.sim_config is not None and self._overlay is not None:
+            out["sim_config"] = json.loads((self._overlay / O.STAMP).read_text())["sim_config"]
+        return out
 
     def overlay(self) -> Path:
         """The slot's overlay root, built on first use and rebuilt when AMP's policy changes."""
         if self._overlay is None:
             self._overlay = O.build_overlay(self.robodojo_root, self.overlay_root,
                                             amp_policy_dir=O.policy_dir(),
-                                            amp_env_cfg_dir=O.env_cfg_dir())
+                                            amp_env_cfg_dir=O.env_cfg_dir(),
+                                            sim_config=self.sim_config)
         return self._overlay
 
     def outputs(self) -> Path | None:
@@ -808,7 +814,7 @@ class RoboDojoWorker(CapgymWorker):
     """CapgymWorker with RoboDojo's env_cfg, unit provenance and per-episode outputs."""
 
     def episode_provenance(self) -> dict:
-        out = dict(self.provenance())
+        out = self.adapter.provenance()
         unit = getattr(self.adapter, "unit", None)
         if isinstance(unit, dict):
             out["unit"] = {k: unit[k] for k in ("task", "seed", "layout", "step_lim")
@@ -920,6 +926,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--xpl-python", required=True,
                    help="the interpreter for XPolicyLab's policy server")
     p.add_argument("--overlay-root", help="the slot's overlay root (default: beside --output-dir)")
+    p.add_argument("--sim-config", type=Path, help="override the slot's sim_config.yml")
     p.add_argument("--gpu", type=int, default=0)
     p.add_argument("--port", type=int, default=0, help=f"0 = ${PORT_ENV} or {DEFAULT_PORT}")
     p.add_argument("--episodes-per-task", type=int, default=1)
@@ -944,6 +951,7 @@ def main(argv=None) -> int:
     try:
         adapter = RoboDojoAdapter(robodojo_root=args.robodojo_root, xpl_python=args.xpl_python,
                                   overlay_root=overlay_root, gpu=args.gpu,
+                                  sim_config=args.sim_config,
                                   port=args.port or None, load_timeout_s=args.load_timeout)
     except ValueError as exc:
         _log(str(exc), err=True)

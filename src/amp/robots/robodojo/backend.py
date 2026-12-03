@@ -76,6 +76,8 @@ class RoboDojoBackend:
     episodes_per_task: int = 1
     policy_label: str = DEFAULT_POLICY_LABEL
     takeover: bool = False
+    record_video: bool = False
+    sim_config: Path | None = None
     name: str = field(default="robodojo", init=False)
 
     @property
@@ -103,6 +105,8 @@ class RoboDojoBackend:
                "--policy-label", self.policy_label]
         if self.takeover:
             cmd.append("--takeover")
+        if self.sim_config is not None:
+            cmd.extend(("--sim-config", str(self.sim_config)))
         return cmd
 
     @staticmethod
