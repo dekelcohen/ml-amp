@@ -2,14 +2,14 @@
 # For licensing see accompanying LICENSE file.
 # Copyright (C) 2026 Apple Inc. All Rights Reserved.
 #
-"""amp eval capgym: official CaP-Gym units on local GPUs, one CaP-X client process per slot.
+"""amp eval capgym: CaP-Gym and AMP's Robosuite insertion corpus on local GPUs.
 
     amp eval capgym --harness amp1_basic,amp1_assistive --prompt amp1 \\
         --model opus-5.5 --corpus libero-pro [--task T ...] [--episodes N] \\
         --gpus auto|0,1 --slots-per-gpu auto|N --output runs/<name>
 
-One gateway is shared; each slot has its GPU, a port block, a robot server and a CaP-X client
-for one task set. Every unit runs CaP-Gym's official protocol as one attempt on an unbounded trial
+One gateway is shared; each slot has its GPU, a port block, a robot server and a simulator
+client for one task set. Official CaP-Gym units run as one attempt on an unbounded trial
 clock. Rerunning with the same --output skips the units already final.
 """
 
@@ -31,6 +31,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from amp.benchmarks.usb_insert import CORPUS as USB_CORPUS
 from amp.contracts.eval import Arm, EpisodeResult, EvalProtocol, NodeRuntime
 from amp.trace import FileTracer
 
@@ -50,7 +51,8 @@ EGL_AUTO_SLOTS = 3
 EGL_MAX_SLOTS = 6
 CUDA_MAX_SLOTS = 1
 PYTHON_FLAGS = {"libero": ("libero",), "robosuite": ("robosuite", "robosuite_two_arm",
-                                                     "robosuite_wipe"), "behavior": ("behavior",)}
+                                                     "robosuite_wipe", "robosuite_usb"),
+                "behavior": ("behavior",)}
 
 
 def log(msg: str, prog: str = "amp eval capgym") -> None:
@@ -241,7 +243,7 @@ class Launcher:
         write_json(self.node / "plan.json", {
             "job_id": self.study.job_id, "corpus": self.study.corpus,
             "episodes": self.study.episodes, "units": len(self.study.units) * len(self.study.arms),
-            "trial_clock": TRIAL_CLOCK,
+            "trial_clock": TRIAL_CLOCK if self.study.protocol.official else None,
             "gpus": [g.uuid for g in self.gpu_list], "slots_per_gpu": self.slots_per_gpu,
             "busy_gpus": [g.uuid for g in self.gpu_list if g.busy],
             "egl_devices": {u: d for u, d in self.egl_map.items()
@@ -369,7 +371,9 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--task", action="append", default=[],
                     help="run only these tasks of the corpus (repeat or comma-separate)")
     ap.add_argument("--episodes", type=int, default=None,
-                    help="episodes per task (default: the corpus's official count)")
+                    help="episodes per task (default: corpus count, or 1 for usb-insert)")
+    ap.add_argument("--layouts", type=int, nargs="+", metavar="EPISODE",
+                    help="usb-insert only: choose episode IDs instead of --episodes")
     ap.add_argument("--gpus", default="auto",
                     help="auto (every NVIDIA GPU that is not busy), or GPU indices or UUIDs")
     ap.add_argument("--slots-per-gpu", default="auto",
@@ -399,13 +403,17 @@ def build_study(a: argparse.Namespace, tasks: Sequence[str]) -> Study:
     agent = make_profile(a.model, a.reasoning, a.prompt, **vision.profile_kwargs(a))
     arms = tuple(Arm(h.strip(), agent) for h in a.harness.split(",") if h.strip())
     vision.check(arms, a.sandbox)
+    _, corpus = benchmarks.resolve(BENCHMARK, a.corpus)
+    layouts = getattr(a, "layouts", None)
+    if layouts is not None and corpus != USB_CORPUS:
+        raise ValueError("--layouts is only supported by --corpus usb-insert")
     proto = EvalProtocol(sandbox=a.sandbox, idle_timeout_s=a.idle_timeout_s,
                          episode_timeout_s=a.episode_timeout_s, load_timeout_s=a.load_timeout_s,
-                         official=True)
-    _, corpus = benchmarks.resolve(BENCHMARK, a.corpus)
+                         official=corpus != USB_CORPUS)
     job = a.job_id or Path(a.output).resolve().name
     return Study(arms=arms, corpus=corpus, tasks=tuple(tasks) or None, episodes=a.episodes,
-                 protocol=proto, job_id=job, code_ref="local", benchmark=BENCHMARK)
+                 layouts=tuple(layouts) if layouts is not None else None, protocol=proto,
+                 job_id=job, code_ref="local", benchmark=BENCHMARK)
 
 
 def egl_map(chosen: Sequence[gpus.Gpu], python: str | None) -> tuple[dict[str, int], str]:
@@ -458,9 +466,9 @@ def main(argv: list[str] | None = None) -> int:
         log(f"EGL devices ({how}): " + ", ".join(f"GPU {g.index} -> {devices[g.uuid]}"
                                                  for g in chosen))
     n_units = len(units) * len(study.arms)
+    clock = f", trial clock {TRIAL_CLOCK}" if study.protocol.official else ""
     log(f"{len(study.arms)} harness configurations x {len(units)} units ({study.corpus}, "
-        f"{', '.join(sorted(modes))}) on {len(chosen)} GPUs x {per_gpu} slots, trial clock "
-        f"{TRIAL_CLOCK}: {n_units} units")
+        f"{', '.join(sorted(modes))}) on {len(chosen)} GPUs x {per_gpu} slots{clock}: {n_units} units")
     launcher = Launcher(study=study, backend=backend, output=a.output, gpu_list=chosen,
                         slots_per_gpu=per_gpu, egl_map=devices, retries=a.max_retries)
     def stop(signum, frame):

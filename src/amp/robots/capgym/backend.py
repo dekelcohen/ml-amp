@@ -86,7 +86,7 @@ class CapgymBackend:
             raise ValueError(f"slot {slot.slot_id}: task set {task_set!r} is not one of "
                              f"{self.task_sets}")
         cmd = [self.python_for(task_set), "-m", "amp.robots.capgym", "--server", server_url,
-                "--benchmark", "--adapter", "official", "--output-dir", slot.results_dir,
+                "--benchmark", "--adapter", family(task_set).adapter, "--output-dir", slot.results_dir,
                 "--cameras", slot.cameras, "--info", slot.info_mode,
                 "--episodes-per-task", "1", "--policy-label", DEFAULT_POLICY_LABEL,
                 "--max-steps", "0", "--seed", "0", "--task-set", task_set]

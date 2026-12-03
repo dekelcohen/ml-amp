@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn
 
+from . import usb_insert
 from .base import Benchmark, CorpusError, Unit, UnknownCorpus
 
 SCHEMA = 3
@@ -98,8 +99,9 @@ ROWS = (
         trials_note=BEHAVIOR_PAPER_NOTE),
 )
 _ROWS = {r.name: r for r in ROWS}
-BENCHMARK = Benchmark(name="capgym", task_sets=SUPPORTED_TASK_SETS,
-                      default_corpus="libero-pro", embodiments=EMBODIMENTS)
+BENCHMARK = Benchmark(name="capgym", task_sets=(*SUPPORTED_TASK_SETS, usb_insert.TASK_SET),
+                      default_corpus="libero-pro",
+                      embodiments={**EMBODIMENTS, usb_insert.TASK_SET: usb_insert.EMBODIMENT})
 
 
 @dataclass(frozen=True)
@@ -486,7 +488,7 @@ def load(path: str | Path | None = None) -> Manifest:
 
 def known_corpora() -> list[str]:
     """Every capgym corpus name, whether or not this checkout's manifest can run it."""
-    return [r.name for r in ROWS]
+    return [*(r.name for r in ROWS), usb_insert.CORPUS]
 
 
 def corpus_names() -> list[str]:
@@ -498,7 +500,7 @@ def corpus_names() -> list[str]:
         except CorpusError:
             continue
         out.append(r.name)
-    return out
+    return [*out, usb_insert.CORPUS]
 
 
 def _row(name: str) -> Row:
@@ -612,6 +614,8 @@ def _behavior_spec(t: BehaviorTask, task: str, episode: int) -> dict:
 
 def unit_spec(task: str, episode: int) -> dict:
     """What the backend runs for unit (task, episode): CaP-X trial episode + 1, seeded with it."""
+    if task in usb_insert.TASKS:
+        return usb_insert.spec(task, episode)
     m = load()
     if task in m.behavior:
         return _behavior_spec(m.behavior[task], task, episode)
@@ -635,12 +639,16 @@ def task_set_of(name: str) -> str:
     """The task set that registers unit task `name`: a robosuite task's (the manifest checks the
     map), a BEHAVIOR config stem's, else LIBERO's. An unknown name gets LIBERO's and fails at the
     slot's catalog check."""
+    if name in usb_insert.TASKS:
+        return usb_insert.TASK_SET
     if name.startswith(BEHAVIOR_PREFIXES):
         return BEHAVIOR_TASK_SET
     return ROBOSUITE_TASK_SETS.get(name, TASK_SET)
 
 
 def corpus_tasks(name: str) -> list[str]:
+    if name == usb_insert.CORPUS:
+        return list(usb_insert.TASKS)
     return [e.name for e in entries_of(name)]
 
 
@@ -702,6 +710,8 @@ def expand(name: str, episodes: int | None = None, tasks: tuple[str, ...] | None
            layouts: tuple[int, ...] | None = None) -> list[Unit]:
     """Every official episode of the corpus (or the first `episodes`, or the `layouts`), longest
     horizon first."""
+    if name == usb_insert.CORPUS:
+        return usb_insert.expand(episodes, tasks, layouts)
     _row(name)
     listed = _select(name, tasks)
     ids = _episodes(listed, episodes, layouts)
@@ -774,6 +784,8 @@ LIBERO_TRIALS_NOTE = ("trials are seeded LIBERO placements (np.random.seed(t)); 
 def corpus_meta(name: str, episodes: int | None = None, tasks: tuple[str, ...] | None = None,
                 layouts: tuple[int, ...] | None = None) -> dict:
     """What a run of the corpus depends on: its protocol, suites, trials and the pins."""
+    if name == usb_insert.CORPUS:
+        return usb_insert.metadata(episodes, tasks, layouts)
     row, m = _row(name), load()
     listed = _select(name, tasks)
     trials = {k: len(v) for k, v in _episodes(listed, episodes, layouts).items()}

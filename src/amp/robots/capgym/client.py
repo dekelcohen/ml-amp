@@ -37,12 +37,12 @@ from amp.robots.capgym.adapter import (
     Frame,
     SimAdapter,
 )
-from amp.robots.capgym.families import family
+from amp.robots.capgym.families import FAMILIES, family
 from amp.robots.capgym.video import RolloutVideo
 from amp.robots.robolab import records as R
 
 DEFAULT_POLICY_LABEL = "AMP Agent"
-ADAPTERS = ("official",)
+ADAPTERS = tuple(dict.fromkeys(f.adapter for f in FAMILIES))
 DEPTH_STRIDE = 2
 STEP_LOG_ENV = "AMP_CAPGYM_STEP_LOG"
 ENV_ERROR_FRAMES = 5
@@ -613,20 +613,22 @@ class AdapterUnavailable(RuntimeError):
 
 
 def make_adapter(name: str, *, task_set: str, cameras: str, seed: int | None) -> SimAdapter:
-    """The SimAdapter called `name`; the official one imports its family's module only then."""
-    if name != "official":
+    """Load the selected family's adapter in its simulator interpreter."""
+    if name not in ADAPTERS:
         raise AdapterUnavailable(f"unknown adapter {name!r}; known: {', '.join(ADAPTERS)}")
     try:
         fam = family(task_set)
     except ValueError as exc:
         raise AdapterUnavailable(str(exc)) from exc
+    if name != fam.adapter:
+        raise AdapterUnavailable(f"{task_set} requires --adapter {fam.adapter}, not {name}")
     try:
         mod = importlib.import_module(fam.module)
     except ImportError as exc:
         if getattr(exc, "name", None) == fam.module:
-            raise AdapterUnavailable(f"--adapter official needs {fam.module}, which this "
+            raise AdapterUnavailable(f"--adapter {name} needs {fam.module}, which this "
                                      "AMP checkout does not have") from exc
-        raise AdapterUnavailable(f"--adapter official: {fam.module} failed to import "
+        raise AdapterUnavailable(f"--adapter {name}: {fam.module} failed to import "
                                  f"({exc}); run it with the CaP-X {fam.name.upper()} python "
                                  f"({sys.executable} is this one)") from exc
     factory: AdapterFactory = mod.make_adapter
@@ -661,10 +663,11 @@ def main(argv=None) -> int:
     sandbox.install()
     p = parser()
     args = p.parse_args(argv)
-    if args.adapter == "official":
-        boundary.bind(family(args.task_set).name)
     if not args.benchmark or not args.output_dir:
         p.error("give --benchmark and --output-dir")
+    fam = family(args.task_set)
+    if args.adapter == fam.adapter == "official":
+        boundary.bind(fam.name)
     try:
         adapter = make_adapter(args.adapter, task_set=args.task_set, cameras=args.cameras,
                                seed=None if args.seed < 0 else args.seed)

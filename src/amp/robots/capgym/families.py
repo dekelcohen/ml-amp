@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass
 
 from amp import benchmarks
+from amp.benchmarks.usb_insert import TASK_SET as USB_TASK_SET
 
 NODE_SWITCH_ENV = "AMP_CAPX"
 NODE_DISABLED_ENV = "AMP_CAPX_DISABLED"
@@ -26,6 +27,7 @@ class Family:
 
     disabled_env: str
     gpu: str
+    adapter: str = "official"
 
     @property
     def process_per_task(self) -> bool:
@@ -61,6 +63,9 @@ FAMILIES = (
     Family("robosuite_wipe", ("capgym_robosuite_wipe",),
            "amp.robots.capgym.official_robosuite_wipe", "AMP_CAPX_ROBOSUITE_PYTHON",
            "AMP_CAPX_ROBOSUITE_DISABLED", "egl"),
+    Family("robosuite_usb", (USB_TASK_SET,), "amp.robots.capgym.robosuite_usb",
+           "AMP_CAPX_ROBOSUITE_PYTHON", "AMP_CAPX_ROBOSUITE_DISABLED", "egl",
+           adapter="robosuite-usb"),
 
     Family("behavior", ("capgym_b1k",), "amp.robots.capgym.official_behavior",
            "AMP_CAPX_BEHAVIOR_PYTHON",

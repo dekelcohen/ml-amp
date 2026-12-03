@@ -9,6 +9,9 @@ The paper evaluates AMP1 on three suites of CaP-Gym, the benchmark of
 | `robosuite` | `cube_lifting`, `cube_stack`, `cube_restack`, `nut_assembly`, `spill_wipe`, `two_arm_lift`, `two_arm_handover` | 100 | robosuite 1.5.1, MuJoCo |
 | `behavior-1k` | `r1pro_pick_up_radio`, `r1pro_pick_up_trash` (Pick up Soda Can) | 25 | BEHAVIOR-1K: OmniGibson 3.7.2 on Isaac Sim 4.5 |
 
+AMP also runs an opt-in [USB insertion corpus](usb-insert.md) on Robosuite.
+It is not part of the official CaP-Gym benchmark.
+
 CaP-X's extras conflict, so each simulator family runs CaP-X's own code in its own venv:
 
 | Family | Interpreter variable | Python |
