@@ -613,6 +613,8 @@ class Episode:
             if "depth" not in e.message or not search_px:
                 raise
             first = e
+        _trace.checkpoint("pick", "depth_fallback", camera=cam, u=u, v=v,
+                          search_px=search_px)
         for r in sorted({max(2, int(search_px) // 4), max(2, int(search_px) // 2), int(search_px)}):
             for du, dv in ((r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, -r), (r, -r), (-r, r)):
                 try:
@@ -696,6 +698,9 @@ class Episode:
         return self._after_execute(r, wait, timeout_s)
 
     def _after_execute(self, r: dict, wait: bool, timeout_s: float) -> dict:
+        _trace.checkpoint("motion", "submitted", ee=self._ee, ok=r.get("ok"),
+                          chunk_id=r.get("chunk_id"), n_steps=r.get("n_steps"),
+                          wait=bool(wait), timeout_s=timeout_s if wait else None)
         if wait:
             obs = self.wait("idle", timeout_s=timeout_s)
             r = {**r, "observation": obs, "last_chunk": obs.get("last_chunk")}
@@ -1057,6 +1062,9 @@ class Episode:
         elif objects:
             allo = self.objects(obs)
             objs = [o if isinstance(o, Obj) else allo[str(o)] for o in objects]
+        _trace.checkpoint("annotate", "inputs_ready", camera=cam, step=obs.get("step"),
+                          depth_available=dep is not None, object_ids=[o.id for o in objs or ()],
+                          has_points=points is not None, has_boxes=boxes is not None)
         return annotate_image(img, camera, points=points, labels=labels, boxes=boxes, plan=plan,
                               poses=poses, grasps=grasps, objects=objs, depth=dep,
                               depth_cam=dcam, **kw)

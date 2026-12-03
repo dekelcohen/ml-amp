@@ -47,6 +47,35 @@ export OPENAI_BASE_URL=http://gpu-box:30000/v1    # qwen3.8-flash-next on your s
 The model clients do not read `HTTPS_PROXY`; behind a proxy, set a reachable `base_url` in a
 models file.
 
+### Opus 5.5 through AWS Bedrock
+
+Install `boto3` and `python-dotenv` in AMP's Python environment. Put the checkout of
+`llm_providers` that exposes `aws_bedrock.invoke_anthropic_stream` on `PYTHONPATH`, then set:
+
+```bash
+export PYTHONPATH="$HOME/NLP/llm_providers${PYTHONPATH:+:$PYTHONPATH}"
+export AWS_PROFILE=my-sso-profile AWS_REGION=eu-central-1
+export AMP_BEDROCK_MODEL_ID='<Opus 5.5 model ID or inference profile ID/ARN>'
+aws sso login --profile "$AWS_PROFILE" --use-device-code --no-browser  # for SSO over SSH
+amp doctor --model opus-5.5 --skip robolab
+```
+
+For a new SSH host, copy your AWS profile configuration or run `aws configure sso` first.
+Complete device authorization in your local browser; the Bedrock client does not launch one.
+
+Use `--model opus-5.5` as usual. The opt-in uses boto3's credential chain and needs
+`bedrock:InvokeModelWithResponseStream` permission. It preserves native image and tool blocks
+and uses adaptive thinking without the direct Anthropic API's thinking-binding beta.
+Set `AMP_BEDROCK_TRANSPORT=boto3` for AMP's bundled AWS SDK transport (requires `boto3`, no
+`llm_providers` checkout). The Bedrock default is `AMP_BEDROCK_TRANSPORT=llm_providers`.
+Unset `AMP_BEDROCK_MODEL_ID` to use the direct Anthropic API again.
+
+CaP-Gym writes model token counts and estimated USD per episode to `agentic/units/*.json`.
+For Claude, total input is uncached input plus cache reads and writes; thinking tokens are
+already included in output. The Bedrock estimate uses AWS Standard rates, with global pricing
+for `global.` profile IDs and regional pricing otherwise. It excludes guardrail charges and
+cannot identify the underlying routing tier of a custom application inference profile.
+
 ### Models file
 
 A YAML (or JSON) file with `servers` and `models`; for a model it lists, it overrides the

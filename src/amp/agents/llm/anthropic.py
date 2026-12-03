@@ -238,6 +238,9 @@ class AnthropicClient(HTTPClient):
                 break
         if not st.done:
             raise Retry("stream ended before message_stop")
+        return self.stream_turn(st, headers, rid)
+
+    def stream_turn(self, st: Stream, headers: dict, rid: str) -> Turn:
         cost, source = self.header_cost(headers), "header"
         if cost is None:
             cost, source = self.computed(st.usage, per_token_cost(st.usage, self.price))

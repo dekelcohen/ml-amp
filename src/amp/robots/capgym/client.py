@@ -15,6 +15,8 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
 
 import numpy as np
 
@@ -36,6 +38,7 @@ from amp.robots.capgym.adapter import (
     SimAdapter,
 )
 from amp.robots.capgym.families import family
+from amp.robots.capgym.video import RolloutVideo
 from amp.robots.robolab import records as R
 
 DEFAULT_POLICY_LABEL = "AMP Agent"
@@ -123,6 +126,7 @@ def run_episode(
     depth_stride: int = DEPTH_STRIDE,
     jpeg_quality: int = 85,
     log: Callable[..., None] = _log,
+    video: RolloutVideo | None = None,
 ) -> dict:
     """Drive one episode of the loaded, reset task over the link; {success, score, steps, reason,
     truncated, env_errors if the env raised, cells, verdict_from and verdict_requested if graded}. max_steps None:
@@ -131,6 +135,7 @@ def run_episode(
     dt = float(adapter.control_dt())
     spec = adapter.embodiment()
     names = rig(cameras, spec)
+    video_camera = next(iter(names)) if video is not None else None
     dof, action_dim = (7, ACTION_DIM) if spec is None else (spec.dof, spec.action_dim)
     checks = adapter.success_checks()
     if checks not in SUCCESS_CHECKS:
@@ -173,6 +178,8 @@ def run_episode(
         for step in range(max_steps) if max_steps is not None else itertools.count():
             t0 = time.perf_counter()
             frame = adapter.observe()
+            if video is not None:
+                video.append(frame.cameras[video_camera].rgb)
             t1 = time.perf_counter()
             header, blobs, encodings = pack_frame(
                 frame, episode=episode, step=step, control_dt=dt,
@@ -233,6 +240,9 @@ def run_episode(
 
             success, score = adapter.success()
             truncated = True
+        if video is not None:
+            video.append(adapter.observe().cameras[video_camera].rgb)
+            video.finish()
         failed = False
     except EpisodeAborted:
         reason, aborted = "aborted", True
@@ -340,12 +350,14 @@ class CapgymWorker:
     def __init__(self, link, adapter: SimAdapter, output_dir: str, *, tasks: dict[str, dict],
                  policy_label: str, adapter_name: str = "", max_steps: int | None = None,
                  cameras: str = "droid",
+                 record_video: bool = False,
                  depth_stride: int = DEPTH_STRIDE, jpeg_quality: int = 85,
                  restart: Callable[[dict], None] | None = None,
                  log: Callable[..., None] = _log):
         self.link, self.adapter, self.output_dir, self.tasks = link, adapter, output_dir, tasks
         self.policy_label, self.adapter_name, self.max_steps = policy_label, adapter_name, max_steps
         self.cameras = cameras
+        self.record_video = record_video
         self.depth_stride, self.jpeg_quality, self.log = depth_stride, jpeg_quality, log
 
 
@@ -526,11 +538,13 @@ class CapgymWorker:
             horizon = self.horizon(allowed)
             if horizon is not None:
                 self.write_horizon(task_dir, horizon)
-            res = run_episode(self.link, self.adapter, task=task, instruction=spec["instruction"],
-                              episode=k, max_steps=allowed,
-                              cameras=self.cameras, job_id=job.get("job_id"),
-                              depth_stride=self.depth_stride,
-                              jpeg_quality=self.jpeg_quality, log=self.log)
+            recorder = (RolloutVideo(Path(task_dir) / f"rollout_{k}.mp4", 1.0 / dt)
+                        if self.record_video else nullcontext())
+            with recorder as video:
+                res = run_episode(self.link, self.adapter, task=task, instruction=spec["instruction"],
+                                  episode=k, max_steps=allowed, cameras=self.cameras,
+                                  job_id=job.get("job_id"), depth_stride=self.depth_stride,
+                                  jpeg_quality=self.jpeg_quality, log=self.log, video=video)
         except BaseException:
             R.discard_attempt(task_dir, k, moved)
             if (getattr(self.adapter, "loaded_config", None) is None
@@ -639,6 +653,7 @@ def parser() -> argparse.ArgumentParser:
                         "control_dt, else none (the agent or the wall clock ends it); an adapter "
                         "with its own horizon only takes a shorter one")
     p.add_argument("--seed", type=int, default=0, help="< 0 = the adapter's nominal layout")
+    p.add_argument("--record-video", action="store_true", help="save a simulator rollout MP4")
     return p
 
 
@@ -657,7 +672,8 @@ def main(argv=None) -> int:
         _log(str(exc), err=True)
         return 2
     spec = adapter.embodiment()
-    kw: dict = {"max_steps": args.max_steps or None, "cameras": args.cameras}
+    kw: dict = {"max_steps": args.max_steps or None, "cameras": args.cameras,
+                "record_video": args.record_video}
     resume = os.environ.pop(RESUME_ENV, None)
     client_id = os.environ.pop(CLIENT_ENV, None)
     try:

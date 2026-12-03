@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import sys
 import threading
@@ -38,7 +39,7 @@ from .capgym_clock import TRIAL_CLOCK
 from .capgym_slot import CapgymSlot, reserve_port_block
 from .episode import RunnerOptions
 from .procs import ProcManager, ProcSpec, RestartPolicy
-from .robolab_official import make_profile, stop_on_signals
+from .robolab_official import make_profile
 from .slots import own_src
 from .store import write_json
 from .study import Study, StudyError
@@ -281,6 +282,9 @@ class Launcher:
             raise
         finally:
             self.close()
+        if self.abort.is_set():
+            self.log("interrupted: stopped (rerun with the same --output to resume)")
+            return 130
         resumed = sum(r.status == "resumed" for r in run.results)
         if resumed:
             self.log(f"{resumed} units already had a final record and were skipped")
@@ -303,10 +307,10 @@ class Launcher:
             self.tracer.close()
 
 
-def make_backend(pythons: dict[str, str]):
+def make_backend(pythons: dict[str, str], *, record_video: bool = False):
     from amp.robots.capgym.backend import CapgymBackend
 
-    return CapgymBackend(python=pythons or None)
+    return CapgymBackend(python=pythons or None, record_video=record_video)
 
 
 def family_pythons(a: argparse.Namespace) -> dict[str, str]:
@@ -371,6 +375,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--slots-per-gpu", default="auto",
                     help=f"auto ({EGL_AUTO_SLOTS} for MuJoCo families, 1 for BEHAVIOR) or N")
     ap.add_argument("--output", required=True, type=Path, help="the run folder; reuse to resume")
+    ap.add_argument("--record-video", action="store_true",
+                    help="save one rollout MP4 per episode (robosuite)")
     ap.add_argument("--job-id", default=None, help="default: the --output folder's name")
     ap.add_argument("--sandbox", default="auto", choices=("auto", "bwrap"))
     ap.add_argument("--idle-timeout-s", type=float, default=1800.0)
@@ -430,7 +436,9 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("BEHAVIOR (CUDA) and the MuJoCo (EGL) families do not share GPUs: an EGL render "
                  "next to busy CUDA work can stall for seconds; run them separately")
     mode = next(iter(modes.values()))
-    backend = make_backend(family_pythons(a))
+    if a.record_video and study.corpus != "robosuite":
+        ap.error("--record-video currently requires --corpus robosuite")
+    backend = make_backend(family_pythons(a), record_video=a.record_video)
     problems = check_pythons(backend, sorted(modes))
     if problems:
         ap.error("; ".join(problems))
@@ -455,11 +463,17 @@ def main(argv: list[str] | None = None) -> int:
         f"{TRIAL_CLOCK}: {n_units} units")
     launcher = Launcher(study=study, backend=backend, output=a.output, gpu_list=chosen,
                         slots_per_gpu=per_gpu, egl_map=devices, retries=a.max_retries)
-    stop_on_signals()
+    def stop(signum, frame):
+        launcher.abort.set()
+
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         return launcher.run()
     except KeyboardInterrupt:
         return 130
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

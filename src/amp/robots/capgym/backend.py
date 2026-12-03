@@ -46,6 +46,7 @@ class CapgymBackend:
 
     python: str | Mapping[str, str] | None = None
     task_set: str = "capgym_libero"
+    record_video: bool = False
     name: str = field(default="capgym", init=False)
 
     def __post_init__(self):
@@ -84,11 +85,14 @@ class CapgymBackend:
         if task_set not in self.task_sets:
             raise ValueError(f"slot {slot.slot_id}: task set {task_set!r} is not one of "
                              f"{self.task_sets}")
-        return [self.python_for(task_set), "-m", "amp.robots.capgym", "--server", server_url,
+        cmd = [self.python_for(task_set), "-m", "amp.robots.capgym", "--server", server_url,
                 "--benchmark", "--adapter", "official", "--output-dir", slot.results_dir,
                 "--cameras", slot.cameras, "--info", slot.info_mode,
                 "--episodes-per-task", "1", "--policy-label", DEFAULT_POLICY_LABEL,
                 "--max-steps", "0", "--seed", "0", "--task-set", task_set]
+        if self.record_video:
+            cmd.append("--record-video")
+        return cmd
 
     def wipe_on_exit(self, slot: SlotSpec) -> tuple[str, ...]:
         """The sandbox's FRESH dirs, emptied when this slot's process is gone, however it died."""

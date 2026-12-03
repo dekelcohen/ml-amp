@@ -96,6 +96,17 @@ def emit(kind: str, data: dict, *, lvl: str = "info", image_png_bytes=None) -> b
     return amp_trace.emit(f"harness.{HARNESS}.{kind}", data, image_png_bytes, lvl=lvl)
 
 
+def checkpoint(call: str, stage: str, **fields) -> None:
+    """A phase inside a tool, including the nesting depth of its enclosing SDK call."""
+    try:
+        if enabled():
+            emit("checkpoint", {"call": call, "stage": stage,
+                                "depth": max(0, getattr(_local, "depth", 1) - 1),
+                                **jsonable(fields)})
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
 def jsonable(v, depth=0):
     """A small JSON-safe rendering of an argument or result: ids for objects, capped lists."""
     if v is None or isinstance(v, (bool, int)):
@@ -152,7 +163,8 @@ def base_outcome(result, args: dict | None = None) -> dict:
         return {"result": jsonable(result)}
     out = {k: jsonable(result[k]) for k in (
         "ok", "chunk_id", "message", "n_steps", "duration", "valid", "reachable", "held",
-        "gripper", "gripper_measured") if k in result}
+        "gripper", "gripper_measured", "point", "depth", "offset_px", "distance_m")
+           if k in result}
     if result.get("issues"):
         out["errors"] = _errors(result)
     if result.get("ok") is False:

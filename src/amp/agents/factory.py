@@ -11,7 +11,14 @@ from typing import Any
 
 from amp.agents import modelconfig
 from amp.agents.context_windows import context_window
-from amp.agents.credentials import ProviderKeyError, register_secret
+from amp.agents.credentials import (
+    BEDROCK_MODEL_ENV,
+    BEDROCK_SECRETS,
+    ProviderKeyError,
+    bedrock_model,
+    bedrock_transport,
+    register_secret,
+)
 from amp.agents.llm.base import SHARED, TRANSIENT_ATTEMPTS_ENV
 from amp.agents.models import DEGENERATE_RESAMPLES, FALLBACK_SOURCE, MAX_EFFORT
 from amp.contracts.model import AgentProfile, LLMClient, RuntimeEnv
@@ -42,6 +49,20 @@ def build_llm(profile: AgentProfile, runtime: RuntimeEnv | None = None, *,
     budget = env.get(TRANSIENT_ATTEMPTS_ENV)
     if budget:
         kw["transient_attempts"] = None if budget == SHARED else int(budget)
+    if model_id := bedrock_model(m.key, env):
+        from amp.agents.llm.bedrock import BedrockClient, opus_price_per_mtok
+
+        transport = bedrock_transport(env)
+        llm = BedrockClient(reasoning, model=model_id, transport=transport,
+                            price=per_token(opus_price_per_mtok(model_id)), **kw)
+        for key in BEDROCK_SECRETS:
+            register_secret(env.get(key))
+        llm.context_window = context_window(m.model_id)
+        llm.model_config = {"server": "bedrock", "config": BEDROCK_MODEL_ENV,
+                            "served_model": model_id, "transport": transport,
+                            "region": env.get("AWS_REGION", "eu-central-1"),
+                            "price_source": llm.computed_source}
+        return llm
     r = modelconfig.resolve(m, env, endpoint=profile.resolved_endpoint)
     if r.key_required and not r.api_key:
         raise ProviderKeyError(f"{m.key}: set {r.api_key_env} (the {r.wire} API key)")
@@ -88,6 +109,7 @@ def describe_llm(llm) -> dict:
     if cfg:
         out["model_config"] = cfg
     url = getattr(llm, "url", None)
-    if url is not None and hasattr(url, "geturl"):
+    if url is not None and hasattr(url, "geturl") and not (
+            cfg and cfg.get("config") == BEDROCK_MODEL_ENV):
         out["endpoint"] = url._replace(query="").geturl()
     return out

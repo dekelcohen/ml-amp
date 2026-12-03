@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from amp import benchmarks
-from amp.agents.credentials import runner_env_keep
+from amp.agents.credentials import BEDROCK_SECRETS, bedrock_model, bedrock_transport, runner_env_keep
 from amp.agents.llm.base import BUDGET_MARK, TRANSIENT_MARK
 from amp.contracts.eval import (
     CAPX_MAX_TRIAL_ATTEMPTS,
@@ -654,6 +654,9 @@ class _Episode:
     def run_agent(self) -> None:
         if self.failures or self.kill_reason or self.row is not None:
             return
+        if self.abort.is_set():
+            self.kill_reason = "abort"
+            return
         ep_dir = self.ep_dir
         cmd = [self.runtime.agent_python,
                *agent_args(self.req.arm.agent.vision, self.req.arm.agent.extra)]
@@ -661,9 +664,17 @@ class _Episode:
         src = own_src()
         try:
             with self.etr.span("eval.agent", {"cmd": cmd[:-1]}):
-                env = {k: v for k, v in envs.node_env(keep=(*runner_env_keep(os.environ), TOKEN_ENV)).items()
+                keep = (*runner_env_keep(os.environ), TOKEN_ENV)
+                pythonpath = [str(src)]
+                if bedrock_model(self.req.arm.agent.model.key):
+                    keep += BEDROCK_SECRETS
+                    if bedrock_transport() == "llm_providers":
+                        pythonpath.extend(p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep)
+                                          if os.path.isabs(p))
+                env = {k: v for k, v in envs.node_env(keep=keep).items()
                        if not k.startswith("PYTHON")}
-                env.update(PYTHONPATH=str(src), PYTHONUNBUFFERED="1", **env_for_child(self.etr))
+                env.update(PYTHONPATH=os.pathsep.join(pythonpath), PYTHONUNBUFFERED="1",
+                           **env_for_child(self.etr))
                 env[EPISODE_TAG_ENV] = self.kernel_tag
                 if self.official_key is not None:
                     env[OFFICIAL_KEY_ENV] = self.official_key
@@ -1098,6 +1109,17 @@ class _Episode:
         self.mark("finalized")
         result.attempted = self.attempted
         result.timings = self.timings()
+        if self.official and getattr(backend, "record_video", False):
+            from . import task_bundle
+
+            video = (self.layout.robolab_dir(self.req.run_id, self.req.task, self.req.episode)
+                     / self.req.task / f"rollout_{self.req.episode}.mp4")
+            staged_video = video if self.layout.rel(video) in collected.robolab else None
+            try:
+                self.notes.extend(task_bundle.publish(self.layout.root, self.ep_dir,
+                                                      self.record(result), staged_video))
+            except Exception as e:  # noqa: BLE001
+                self.notes.append(f"task bundle: {type(e).__name__}: {e}")
         self.write_meta()
         self.write_record(result)
         self.tracer.event("eval.episode.end", result.to_record())

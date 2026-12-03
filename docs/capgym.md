@@ -228,6 +228,27 @@ export AMP_B1K_TOOLCHAIN=~/capx/toolchain                  # the sim's CXX and C
 The commands for the paper's CaP-Gym results (Figures 2C-2E) are in
 [reproducing-the-paper.md](reproducing-the-paper.md).
 
+Add `--record-video` to a robosuite run to save one H.264 MP4 per completed episode.
+The video uses the simulator's primary observation camera and plays at the simulation control
+rate, skipping time spent waiting for the model. Each harness configuration also gets a
+`tasks/<task>/<UTC datetime>_<success|fail|unscored>_ep<index>_<id>/` bundle:
+
+- `rollout_<index>.mp4` and `result.json` (outcome, token counts, estimated model cost, and any
+  missing-artifact warnings).
+- `model_calls.jsonl` with full message history per request, system prompt and tool schema
+  references, responses, usage, retries and errors. Native multimodal calls are logged as
+  `agent.llm.*`; separate vision-model calls, if enabled, as `agent.vdm.*`.
+- `tool_calls.jsonl` with model tool arguments (including Python source), output, errors, and
+  timing. `tool_trace/` holds kernel, harness, server and gateway internals, including motion
+  submission, camera annotation and pixel-depth fallback checkpoints. Correlate by turn and tool
+  ID in model and tool logs, or by timestamps across internal streams.
+- `images/` contains deduplicated model inputs, not arbitrary video frames.
+  `image_manifest.json` maps request sequence numbers to their input images and trace blob
+  references to filenames. Other referenced blobs are in `blobs/`.
+
+Canonical artifacts stay in `agentic/` and `robolab_*`. Use a new output directory if earlier
+episodes lacked recordings: resuming skips completed episodes and cannot reconstruct their videos.
+
 For `behavior-1k`, set `AMP_CAPX_BEHAVIOR_PYTHON`, `AMP_CAPX_BEHAVIOR_DATA` and `AMP_B1K_TOOLCHAIN`
 (section 1) and run it in its own `amp eval capgym`. Keep the data read-only and outside this
 repository, the runs folder and the system directories: BEHAVIOR refuses to run when its data lies

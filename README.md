@@ -32,6 +32,37 @@ export GEMINI_API_KEY=...   # or ANTHROPIC_API_KEY, or your own server (docs/mod
 uv run amp doctor
 ```
 
+### AWS Bedrock: refresh SSO on an SSH host
+
+For the local Conda setup, run the following from the `VLM_Robotics` directory containing
+`ml-amp/` and `mlamp_files/`. The helper selects the Conda prefixes and loads `ml-amp/.env`
+without printing it; no `conda activate` is needed. Keep `.env` private and never commit it.
+For other installs, see [AWS Bedrock setup](docs/models.md#opus-55-through-aws-bedrock) and
+[CaP-Gym installation](docs/capgym.md).
+
+```bash
+cd ~/robotics/VLM_Robotics
+source mlamp_files/robosuite-env.sh
+export AWS_PROFILE=dev-bedrock-profile AWS_REGION=eu-central-1
+```
+
+If AWS says the profile could not be found, copy the matching profile and its `[sso-session ...]`
+section from Windows `%USERPROFILE%\.aws\config` into `~/.aws/config` on Linux, or configure it once
+with `amp_aws configure sso --profile "$AWS_PROFILE" --use-device-code --no-browser`. Don't copy
+cached token JSON files or overwrite unrelated profiles.
+
+Run these commands on the **Linux SSH host** whenever the SSO session expires:
+
+```bash
+amp_aws sso login --profile "$AWS_PROFILE" --use-device-code --no-browser
+amp_aws sts get-caller-identity --profile "$AWS_PROFILE" >/dev/null
+```
+
+During login, open the verification URL printed in the SSH terminal in your **Windows browser**,
+enter the displayed code if prompted, and finish enterprise sign-in. Wait for login to succeed on
+Linux before running the STS check. AWS CLI caches the refreshed session on Linux for AMP's
+boto3 client to use.
+
 ## Running evaluations
 
 The command for every result in the paper is in [docs/reproducing-the-paper.md](docs/reproducing-the-paper.md).
@@ -57,6 +88,41 @@ The command for every result in the paper is in [docs/reproducing-the-paper.md](
   uv run amp eval robodojo --harness amp1_basic_rgb_only_nocal_rdrecipe_rdnotes --model opus-5.5 \
       --reasoning high --corpus robodojo-seed2 --episodes 50 --gpus auto --output runs/robodojo
   ```
+
+### CaP-Gym robosuite rollouts on Bedrock
+
+In the SSH shell configured above, run Opus 5.5 at medium reasoning effort. This starts paid model
+calls for three episodes per task (21 total) on GPU 0 with three slots:
+
+```bash
+export AMP_BEDROCK_MODEL_ID=eu.anthropic.claude-opus-5-5
+export AMP_BEDROCK_TRANSPORT=llm_providers
+out="$AMP_DATA/runs/robosuite-opus-3x7-video-medium-$(date -u +%Y%m%dT%H%M%SZ)"
+amp_local eval capgym --corpus robosuite --harness amp1_basic \
+    --model opus-5.5 --reasoning medium --gpus 0 --slots-per-gpu 3 \
+    --episodes 3 --max-retries 0 --record-video --output "$out"
+```
+
+For a one-episode check, use a fresh output directory and replace `--episodes 3` with
+`--task cube_lifting --episodes 1`. Stop a foreground run with Ctrl+C. Rerun with the original
+`--output` and settings to resume unfinished episodes; use a new directory for changed settings
+or to record videos for episodes previously run without `--record-video`.
+
+#### Rollout outputs
+
+Find bundles under `<output>/<configuration>/tasks/<task>/<UTC timestamp>_<success|fail|unscored>_ep<index>_<id>/`:
+
+| File | Contents |
+| --- | --- |
+| `rollout_<index>.mp4` | Primary camera video at simulator control rate, without model wait time |
+| `result.json` | Outcome, token counts, estimated model cost, and missing-artifact warnings |
+| `model_calls.jsonl`, `blobs/` | Full conversation prompts, referenced system prompts and tool schemas, model responses, retries, and usage |
+| `tool_calls.jsonl`, `tool_trace/` | Tool arguments, Python source, output, errors, timing, and internal checkpoints |
+| `images/`, `image_manifest.json` | Exact frames sent to the model, mapped to requests |
+
+`<output>/summary.json` gives aggregate results. Canonical episode records are under
+`<output>/<configuration>/agentic/units/`. Input totals include cache reads and writes; output
+already includes thinking tokens. Cost estimates exclude Guardrails and are not a spending cap.
 
 ## Citation
 

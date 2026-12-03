@@ -319,11 +319,14 @@ def check_robodojo(root: Path, python: str | None, xpl_python: str | None,
 
 def check_model(model: str) -> Check:
     try:
+        from amp.agents.credentials import bedrock_model
         from amp.agents.models import get_model
 
         spec = get_model(model)
     except Exception as e:  # noqa: BLE001
         return Check("model", "fail", f"{model}: {type(e).__name__}: {e}")
+    if model_id := bedrock_model(spec.key):
+        return Check("model", "ok", f"{model} resolves to AWS Bedrock {model_id}")
     try:
         import amp.agents.modelconfig  # noqa: F401
         where = "model config"
